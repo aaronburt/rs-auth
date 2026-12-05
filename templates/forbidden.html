@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Access denied — {{ portal_title }}</title>
+  <link rel="stylesheet" href="{{ portal_url }}/style.css">
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <h1 class="brand">Access denied</h1>
+      <p class="subtitle">Account <strong>{{ username }}</strong> is not authorized to access <strong>{{ host }}</strong>.</p>
+      <a class="button" href="{{ portal_url }}/logout">Sign out</a>
+    </section>
+  </main>
+</body>
+</html>

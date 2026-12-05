@@ -1,0 +1,65 @@
+[package]
+name = "rs-auth"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Minimal zero-disk Traefik forward-auth login portal"
+license = "MIT"
+repository = "https://github.com/aaronburt/rs-auth"
+readme = "README.md"
+publish = false
+
+[dependencies]
+argon2 = { version = "0.6", features = ["zeroize"] }
+askama = "0.16"
+axum = "0.8"
+clap = { version = "4.5", features = ["derive"] }
+cookie = { version = "0.18.3", features = ["private", "key-expansion"] }
+getrandom = "0.4"
+hex = "0.4"
+ipnet = "2.12"
+qrcode = { version = "0.15", default-features = false }
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.11", features = ["zeroize"] }
+subtle = "2.6"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros", "io-util"] }
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+totp-rs = { version = "6.0", default-features = false, features = ["std", "otpauth", "zeroize"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6.7", features = ["timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+url = "2.5.9"
+zeroize = { version = "1.9", default-features = false, features = ["alloc", "derive", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+unwrap_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+mem_forget = "deny"
+string_slice = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

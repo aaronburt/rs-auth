@@ -1,0 +1,47 @@
+services:
+  traefik:
+    image: traefik:v3
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./dynamic.yml:/etc/traefik/dynamic.yml:ro
+      # Mount your TLS certificates (or configure ACME in traefik.yml)
+      - ./certs:/certs:ro
+    networks:
+      auth_net:
+        ipv4_address: 172.30.1.10
+
+  rs-auth:
+    image: ghcr.io/aaronburt/rs-auth:latest
+    # Or build locally from the repo root:
+    # build:
+    #   context: ../..
+    #   dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # On host, lock permissions for distroless UID 65532:
+      #   chown 65532:65532 config.toml && chmod 600 config.toml
+      - ./config.toml:/config/config.toml:ro
+    networks:
+      - auth_net
+
+  whoami:
+    image: traefik/whoami
+    restart: unless-stopped
+    networks:
+      - auth_net
+
+networks:
+  auth_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.1.0/24

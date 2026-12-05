@@ -1,0 +1,29 @@
+[server]
+address = "0.0.0.0:9091"
+portal_url = "https://auth.example.test"
+title = "rs-auth-e2e"
+trusted_proxies = ["172.30.1.10/32"]
+insecure_dev_mode = false
+
+[session]
+domain = "example.test"
+cookie_name = "rs_auth_session"
+expiry = "12h"
+version = 1
+secret = "1ea5f53e0bb67d145e9a616c215c3f89aecbfa915a74c3551d0a8fdc3d101940"
+
+[login]
+max_attempts = 5
+window = "5m"
+
+[access."whoami.example.test"]
+groups = ["users", "admins"]
+
+[access."admin.example.test"]
+groups = ["admins"]
+
+[users.alice]
+display_name = "Alice Tester"
+email = "alice@example.test"
+groups = ["users"]
+password = '$argon2id$v=19$m=65536,t=3,p=4$PucahO8h1zD/ws+KaiLs2A$w+dJpVw9PnrPB+rTzQVvMV2kXrDcJO0nnVM2cCl5dpg'

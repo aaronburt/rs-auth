@@ -1,0 +1,52 @@
+http:
+  middlewares:
+    rs-auth:
+      forwardAuth:
+        address: "http://rs-auth:9091/api/verify"
+        trustForwardHeader: true
+        authRequestHeaders:
+          - Cookie
+          - Accept
+          - Sec-Fetch-Mode
+          - X-Requested-With
+          - Upgrade
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Groups
+          - Remote-Email
+          - Remote-Name
+          - Cookie
+
+  routers:
+    portal:
+      # Never route /api/verify or /healthz over the public internet
+      rule: "Host(`auth.example.com`) && !PathPrefix(`/api/verify`) && !PathPrefix(`/healthz`)"
+      entryPoints:
+        - websecure
+      tls: {}
+      service: rs-auth
+
+    whoami:
+      rule: "Host(`whoami.example.com`)"
+      entryPoints:
+        - websecure
+      tls: {}
+      middlewares:
+        - rs-auth
+      service: whoami
+
+  services:
+    rs-auth:
+      loadBalancer:
+        servers:
+          - url: "http://rs-auth:9091"
+
+    whoami:
+      loadBalancer:
+        servers:
+          - url: "http://whoami:80"
+
+tls:
+  certificates:
+    - certFile: /certs/cert.pem
+      keyFile: /certs/key.pem

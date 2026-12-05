@@ -1,0 +1,97 @@
+services:
+  certgen:
+    image: alpine:3
+    stop_signal: SIGTERM
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        apk add --no-cache openssl >/dev/null
+        openssl req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes \
+          -keyout /certs/key.pem.tmp \
+          -out /certs/cert.pem.tmp \
+          -subj "/CN=auth.example.test" \
+          -addext "subjectAltName=DNS:auth.example.test,DNS:whoami.example.test,DNS:admin.example.test" \
+          2>/dev/null
+        chmod 644 /certs/cert.pem.tmp
+        chmod 600 /certs/key.pem.tmp
+        mv /certs/key.pem.tmp /certs/key.pem
+        mv /certs/cert.pem.tmp /certs/cert.pem
+        touch /certs/.ready
+        trap 'exit 0' TERM INT
+        while true; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD", "test", "-f", "/certs/.ready"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - e2e_certs:/certs
+
+  rs-auth:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/rs-auth", "healthcheck", "--config", "/config/config.toml"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+      start_period: 1s
+    networks:
+      - auth_net
+
+  whoami:
+    image: traefik/whoami
+    networks:
+      - auth_net
+
+  traefik:
+    image: traefik:v3
+    depends_on:
+      certgen:
+        condition: service_healthy
+      rs-auth:
+        condition: service_healthy
+    volumes:
+      - ./traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - e2e_certs:/certs:ro
+    networks:
+      auth_net:
+        ipv4_address: 172.30.1.10
+
+  tester:
+    image: curlimages/curl
+    depends_on:
+      certgen:
+        condition: service_healthy
+      rs-auth:
+        condition: service_healthy
+      whoami:
+        condition: service_started
+      traefik:
+        condition: service_started
+    volumes:
+      - e2e_certs:/certs:ro
+      - ./test.sh:/e2e/test.sh:ro
+    entrypoint: ["/bin/sh", "/e2e/test.sh"]
+    networks:
+      - auth_net
+
+volumes:
+  e2e_certs:
+
+networks:
+  auth_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.1.0/24

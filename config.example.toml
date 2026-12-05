@@ -1,0 +1,83 @@
+# rs-auth example configuration (all settings live in this single file)
+#
+# Deployment setup:
+#   1. Generate a fresh config with:   rs-auth init --output config.toml
+#   2. Add user entries with:          rs-auth add-user >> config.toml
+#   3. Lock down host permissions for distroless Docker (UID 65532):
+#        chown 65532:65532 config.toml && chmod 600 config.toml
+#   4. Validate before (re)starting:
+#        rs-auth check-config --config config.toml --strict
+
+[server]
+# Listen address inside the container or host network.
+address = "0.0.0.0:9091"
+
+# Public root URL of the login portal.
+# Must use https:// unless insecure_dev_mode = true, and its host must lie
+# within [session].domain. Do not include a path, query, or fragment.
+portal_url = "https://auth.example.com"
+
+# Portal heading and default TOTP issuer label shown in authenticator apps.
+# Must be 1..=64 characters and must not contain ':'.
+title = "rs-auth"
+
+# Only connections from these proxy IPs/CIDRs are allowed to call /api/verify.
+# Use a pinned IP (not a broad shared Docker bridge subnet) on a dedicated network.
+trusted_proxies = ["172.30.1.10/32"]
+
+# Optional fallback redirect after login when visiting / or /login without ?rd=.
+# Must lie within [session].domain and cannot point back to portal_url.
+# default_redirect_url = "https://home.example.com"
+
+# Local development ONLY: permits http:// URLs and omits the Secure cookie flag.
+# Do NOT enable in production; startup logs and `check-config --strict` warn on true.
+insecure_dev_mode = false
+
+[session]
+# Shared parent cookie domain covering the portal and all protected subdomains.
+domain = "example.com"
+
+# Cookie name holding the AES-256-GCM encrypted session token.
+cookie_name = "rs_auth_session"
+
+# Persistent session TTL from login (supported units: s, m, h, d; range 60s..=30d).
+expiry = "12h"
+
+# Global session epoch. Increment and restart to invalidate all existing sessions
+# and active MFA challenge cookies across restarts.
+version = 1
+
+# Master key material for cookie encryption/authentication (64+ even-length hex chars).
+# REPLACE THIS PLACEHOLDER with output from: rs-auth generate-secret
+secret = "REPLACE_WITH_64_HEX_CHARS_FROM_RS_AUTH_GENERATE_SECRET"
+
+[login]
+# Maximum consecutive failed password + TOTP attempts per username within `window`.
+max_attempts = 5
+
+# Sliding lockout window per username (supported units: s, m, h, d; range 10s..=24h).
+window = "5m"
+
+# Deny-by-default per-host access rules (all hosts must fall within [session].domain).
+# Exact host rules take precedence over single-level `*.parent` wildcards.
+# A user is authorized if they belong to ANY group listed for the matched host.
+[access."whoami.example.com"]
+groups = ["admins", "family"]
+
+[access."*.admin.example.com"]
+groups = ["admins"]
+
+# Users: password hashes MUST use Argon2id v=19 PHC strings wrapped in single quotes
+# so TOML does not interpret `$`. Generate interactively via `rs-auth add-user`
+# or `rs-auth hash-password`.
+#
+# [users.alice]
+# display_name = "Alice Example"
+# email = "alice@example.com"
+# groups = ["admins", "family"]
+# # Optional per-user epoch; increment and restart to revoke only Alice's sessions.
+# session_version = 1
+# # REPLACE WITH OUTPUT FROM `rs-auth hash-password`
+# password = '$argon2id$v=19$m=65536,t=3,p=4$REPLACE_SALT$REPLACE_HASH'
+# # Optional canonical RFC 4648 Base32 secret (>= 16 decoded bytes) from `rs-auth totp-secret alice`
+# totp_secret = "REPLACEWITHBASE32SECRETFROMTOTPSUBCOMMAND"

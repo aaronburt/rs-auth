@@ -1,0 +1,13 @@
+entryPoints:
+  websecure:
+    address: ":443"
+    http:
+      aliasHeadersStrategy: delete
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: false
+
+log:
+  level: INFO

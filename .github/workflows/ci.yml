@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Format, Clippy, and Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  deny:
+    name: Cargo Deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: check advisories bans licenses sources
+
+  image:
+    name: Distroless Image Smoke Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Docker image
+        run: docker build -t rs-auth:test .
+      - name: Verify nonroot UID 65532 and no shell
+        run: |
+          test "$(docker inspect rs-auth:test --format '{{.Config.User}}')" = "65532"
+          if docker run --rm --entrypoint /bin/sh rs-auth:test -c true; then
+            echo "distroless image unexpectedly contains /bin/sh" >&2
+            exit 1
+          fi
+      - name: Verify CLI subcommands inside distroless image
+        run: |
+          docker run --rm rs-auth:test --version
+          docker run --rm rs-auth:test generate-secret
+          docker run --rm rs-auth:test init | head -n 20
+
+  e2e:
+    name: Live Traefik E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Traefik E2E test suite
+        run: |
+          docker compose -f e2e/docker-compose.yml up -d --build --wait rs-auth traefik whoami
+          docker compose -f e2e/docker-compose.yml exec -T rs-auth /usr/local/bin/rs-auth healthcheck --config /config/config.toml
+          docker compose -f e2e/docker-compose.yml up --abort-on-container-exit --exit-code-from tester
+      - name: Tear down E2E stack
+        if: always()
+        run: docker compose -f e2e/docker-compose.yml down -v

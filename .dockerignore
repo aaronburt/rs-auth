@@ -1,0 +1,12 @@
+.git
+.github
+target
+e2e
+examples
+tests
+README.md
+LICENSE
+config.toml
+config.example.toml
+clippy.toml
+deny.toml
