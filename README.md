@@ -2,14 +2,103 @@
 
 A small, auditable, **Traefik-only** forward-auth login portal written in Rust and packaged in a static, non-root **distroless** container (`gcr.io/distroless/static-debian13:nonroot`, UID `65532`).
 
-`rs-auth` optimizes for low operational complexity and minimal security maintenance burden:
+[![CI](https://github.com/aaronburt/rs-auth/actions/workflows/ci.yml/badge.svg)](https://github.com/aaronburt/rs-auth/actions/workflows/ci.yml)
+[![Release](https://github.com/aaronburt/rs-auth/actions/workflows/release.yml/badge.svg)](https://github.com/aaronburt/rs-auth/actions/workflows/release.yml)
+[![Container Image](https://img.shields.io/badge/ghcr.io-aaronburt%2Frs--auth-blue?logo=docker)](https://github.com/aaronburt/rs-auth/pkgs/container/rs-auth)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-- **Zero disk / read-only runtime**: No database, no writable volumes, no persistent state files. Runs cleanly with `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`.
-- **Single central `config.toml`**: Holds all server, session, access-control, and user definitions. No environment-variable secret overrides; edit `config.toml` and restart to apply changes.
-- **Argon2id + optional RFC 6238 TOTP**: Password authentication with optional two-step 6-digit TOTP and single-use MFA challenge tokens.
-- **Zero-JavaScript portal UI**: Server-rendered, compile-time-escaped Askama HTML templates with external static CSS and strict CSP (`script-src 'none'`).
-- **Authenticated encrypted cookies (`PrivateJar`)**: AES-256-GCM via `cookie >= 0.18.3` with cookie names authenticated as AAD (preventing cross-cookie replay) and `subtle` double-submit CSRF tokens.
-- **Auditable Rust security posture**: `#![forbid(unsafe_code)]`, strict Clippy denials, no `unwrap`/`panic` in runtime paths, and supply-chain verification via `cargo-deny`.
+`rs-auth` is built for homelabs and small production deployments that want a low-maintenance, zero-persistence authentication gate in front of Traefik:
+
+- **Zero disk / read-only runtime**: No database, no Redis, and no writable volumes. Runs cleanly with `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`.
+- **Single central `config.toml`**: All server settings, session secrets, host access rules, and user accounts live in one file. No environment-variable overrides for secrets; edit and restart to apply changes.
+- **Argon2id + optional RFC 6238 TOTP**: Password verification with optional two-step 6-digit TOTP and single-use MFA challenges.
+- **Zero-JavaScript portal UI**: Server-rendered Askama HTML templates, adaptive light/dark CSS, and `script-src 'none'`.
+- **Auditable security posture**: `#![forbid(unsafe_code)]`, `cookie >= 0.18.3` AES-256-GCM `PrivateJar`, strict Clippy denials, and `cargo-deny` supply-chain checks.
+
+---
+
+## Screenshots
+
+Native light and dark styling via `prefers-color-scheme`, zero client-side JavaScript:
+
+<table>
+  <tr>
+    <th>Sign In</th>
+    <th>Two-Step TOTP</th>
+    <th>Access Denied</th>
+  </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/login-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/login-light.png">
+        <img alt="rs-auth sign-in page" src="docs/screenshots/login-light.png">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mfa-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mfa-light.png">
+        <img alt="rs-auth two-step TOTP page" src="docs/screenshots/mfa-light.png">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/forbidden-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/forbidden-light.png">
+        <img alt="rs-auth access denied page" src="docs/screenshots/forbidden-light.png">
+      </picture>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Non-Goals
+
+`rs-auth` stays small and easy to audit by intentionally omitting features better served by heavier identity providers:
+
+- **No database or persistent session store**: No SQLite/Postgres/Redis; in-memory revocation covers active TTLs until restart.
+- **No OIDC, OAuth2, SAML, or LDAP**: Built strictly for Traefik `forwardAuth` header injection (`Remote-*`).
+- **No WebAuthn/passkeys or recovery codes**: Supports Argon2id passwords plus optional standard 6-digit TOTP.
+- **No per-host step-up MFA or "Remember this device"**: MFA applies to accounts with `totp_secret`, and all sessions share one fixed TTL (`12h` default).
+- **No hot-reload or secret environment variables**: Configuration is validated once at startup from `config.toml`.
+- **Traefik-only**: Request normalization and `Cookie` stripping target Traefik v3 `forwardAuth`.
+
+---
+
+## How It Works
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant T as Traefik (ForwardAuth)
+    participant A as rs-auth
+    participant B as Backend Service
+
+    C->>T: GET https://whoami.example.com/secret
+    T->>A: /api/verify (+ X-Forwarded-*, Cookie)
+    alt Peer IP not in trusted_proxies
+        A-->>T: 403 Forbidden
+    else Valid session & host rule matches user groups
+        A-->>T: 200 OK (+ Remote-*, auth cookies stripped)
+        T->>B: Forward request with Remote-* headers
+        B-->>C: App response
+    else Valid session & host denied (or host == portal_host)
+        A-->>T: 403 Forbidden (HTML for browser / plain text for API)
+        T-->>C: 403 Forbidden
+    else Missing, expired, or revoked session
+        alt Browser navigation
+            A-->>T: 302 -> https://auth.example.com/login?rd=...
+            T-->>C: Redirect to portal
+            C->>A: GET /login -> POST /login (+ optional POST /mfa)
+            A-->>C: 303 -> rd (+ encrypted session cookie)
+        else API / XHR / non-HTML request
+            A-->>T: 401 Unauthorized
+            T-->>C: 401 Unauthorized
+        end
+    end
+```
 
 ---
 
@@ -21,24 +110,21 @@ Multi-arch distroless images (`linux/amd64`, `linux/arm64`) are published to Git
 - Latest `main` branch build: `ghcr.io/aaronburt/rs-auth:main`
 - Standalone static musl binaries + `SHA256SUMS.txt`: [GitHub Releases](https://github.com/aaronburt/rs-auth/releases)
 
-### 1. Pull (or build) the image
+### 1. Create and validate `config.toml`
 
 ```bash
 docker pull ghcr.io/aaronburt/rs-auth:latest
 
 # Or build locally:
 # docker build -t ghcr.io/aaronburt/rs-auth:latest .
-```
 
-### 2. Generate `config.toml` and add users
-
-```bash
+# Generate starter config.toml with a random session secret
 docker run --rm ghcr.io/aaronburt/rs-auth:latest init > config.toml
 
-# Add one or more users interactively and append them to config.toml
+# Append one or more users interactively (password + optional TOTP QR code)
 docker run --rm -i ghcr.io/aaronburt/rs-auth:latest add-user --issuer "rs-auth" >> config.toml
 
-# Lock down host file permissions for distroless UID 65532
+# Restrict host permissions for distroless UID 65532
 chown 65532:65532 config.toml
 chmod 600 config.toml
 
@@ -47,23 +133,146 @@ docker run --rm -v "$PWD/config.toml:/config/config.toml:ro" \
   ghcr.io/aaronburt/rs-auth:latest check-config --config /config/config.toml --strict
 ```
 
-### 3. Deploy with Traefik
+### 2. Wire `rs-auth` into Traefik
 
-See [`examples/traefik/`](examples/traefik/) for a ready-to-adapt Compose stack, static config, and dynamic routing rules.
+Complete starter manifests live in [`examples/traefik/`](examples/traefik/). Put Traefik and `rs-auth` on a dedicated bridge network with a pinned proxy IP (`172.30.1.10`) matching `[server].trusted_proxies`:
 
-Important production requirements:
+`traefik.yml` (static config):
 
-1. **Restrict `/api/verify` callers**: Put Traefik and `rs-auth` on a dedicated Docker bridge network, assign Traefik a static IP (for example `172.30.1.10`), and pin `[server].trusted_proxies = ["172.30.1.10/32"]`.
-2. **Never route `/api/verify` or `/healthz` publicly**: Include `!PathPrefix(\`/api/verify\`) && !PathPrefix(\`/healthz\`)` on your public portal router rule.
-3. **Mitigate HTTP header-alias smuggling**: Enable `entryPoints.websecure.http.aliasHeadersStrategy: delete` in Traefik's static config (mitigates `CVE-2026-54763` / `GHSA-rf44-j88r-hh8c`).
-4. **Prevent session cookie leakage to backends**: Configure `authResponseHeaders` to forward `Remote-User`, `Remote-Groups`, `Remote-Email`, `Remote-Name`, and `Cookie`. `rs-auth` strips internal auth cookies on `/api/verify` and omits the `Cookie` header when no application cookies remain so Traefik strips it cleanly.
-5. **Host permissions for distroless UID `65532`**: Host files with `0600` ownership other than `65532:65532` cannot be read when bind-mounted `:ro` into `static-debian13:nonroot`; run `chown 65532:65532 config.toml && chmod 600 config.toml`.
+```yaml
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+  websecure:
+    address: ":443"
+    http:
+      # Mitigate header-alias smuggling (CVE-2026-54763 / GHSA-rf44-j88r-hh8c)
+      aliasHeadersStrategy: delete
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: false
+```
+
+`dynamic.yml` (file provider):
+
+```yaml
+http:
+  middlewares:
+    rs-auth:
+      forwardAuth:
+        address: "http://rs-auth:9091/api/verify"
+        trustForwardHeader: true
+        authRequestHeaders:
+          - Cookie
+          - Accept
+          - Sec-Fetch-Mode
+          - X-Requested-With
+          - Upgrade
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Groups
+          - Remote-Email
+          - Remote-Name
+          - Cookie
+
+  routers:
+    portal:
+      # Never route /api/verify or /healthz over the public internet
+      rule: "Host(`auth.example.com`) && !PathPrefix(`/api/verify`) && !PathPrefix(`/healthz`)"
+      entryPoints:
+        - websecure
+      tls: {}
+      service: rs-auth
+
+    whoami:
+      rule: "Host(`whoami.example.com`)"
+      entryPoints:
+        - websecure
+      tls: {}
+      middlewares:
+        - rs-auth
+      service: whoami
+```
+
+Hardened `rs-auth` service in `docker-compose.yml` (full stack in [`examples/traefik/docker-compose.yml`](examples/traefik/docker-compose.yml)):
+
+```yaml
+services:
+  rs-auth:
+    image: ghcr.io/aaronburt/rs-auth:latest
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+    networks:
+      - auth_net
+```
+
+### Critical Production Checklist
+
+1. **Pin `/api/verify` callers**: Isolate Traefik + `rs-auth` on a dedicated Docker network and set `trusted_proxies = ["172.30.1.10/32"]` to Traefik's exact IP rather than a shared bridge subnet.
+2. **Keep internal endpoints private**: Always exclude `/api/verify` and `/healthz` from your public portal router rule.
+3. **Strip header aliases in Traefik**: Set `entryPoints.websecure.http.aliasHeadersStrategy: delete` in Traefik's static config.
+4. **Strip auth cookies cleanly**: Include `Cookie` in `authResponseHeaders` so `rs-auth` removes `rs_auth_session` (and `__Host-*` auth cookies) while preserving unrelated downstream application cookies.
+5. **Match UID `65532` permissions**: Host files with `0600` owned by `root` or UID `1000` fail with `Permission denied` inside `static-debian13:nonroot`; run `chown 65532:65532 config.toml && chmod 600 config.toml`.
+
+---
+
+## Identity Headers & Access Control
+
+On an authorized `GET /api/verify`, `rs-auth` returns `200 OK` with these upstream headers:
+
+| Header | Value / Behavior |
+| --- | --- |
+| `Remote-User` | Configured username (`[users.<name>]`). |
+| `Remote-Groups` | Comma-separated group list (`""` when empty). |
+| `Remote-Email` | User email when configured; omitted if unset. |
+| `Remote-Name` | `display_name` when configured and non-empty; otherwise falls back to username. |
+| `Cookie` | Auth cookies (`session`, `__Host-rs_auth_mfa`, `__Host-rs_auth_csrf`) stripped; remaining cookies preserved, or header omitted when none remain. |
+
+Access control rules are **deny-by-default**:
+
+- **Host matching**: Exact `[access."app.example.com"]` takes precedence over single-level wildcard `[access."*.admin.example.com"]` (two-level subdomains do not match a single-level wildcard). All rules must lie within `[session].domain`, and exact rules matching `portal_url`'s host are rejected at startup (`X-Forwarded-Host == portal_host` always returns `403`).
+- **Browser vs API unauthenticated response**: Interactive `GET`/`HEAD` requests (`Sec-Fetch-Mode: navigate`, or HTML `Accept` without XHR/WebSocket markers) receive `302 Found` to `{portal_url}/login?rd=...` (strictly validated against `session.domain` and `portal_url` loops); non-HTML/API requests receive `401 Unauthorized`.
+
+---
+
+## Security Architecture
+
+| Layer | Design / Enforcement |
+| --- | --- |
+| **Password hashing** | Argon2id `v=19` validated within strict bounds (`m=19456..=1048576` KiB, `t=1..=20`, `p=1..=16`, salt `>= 8` bytes, hash `>= 16` bytes), max 4 concurrent verifications (`503` after 3s wait), and aligned dummy hashing for unknown usernames. |
+| **Two-factor auth** | RFC 6238 SHA1 6-digit TOTP (`totp-rs`, 30s step, skew ±1), canonical Base32 validation (`>= 16` bytes), per-user `TotpReplayCache`, and single-use `MfaChallenge` cookies (`ver` + `jti` revoked on use or lockout). |
+| **Encrypted cookies** | `cookie >= 0.18.3` `PrivateJar` (AES-256-GCM with OS-RNG nonces and cookie-name AAD binding). MFA (`Max-Age=5m`) and CSRF cookies use `__Host-` + `Secure` (outside `insecure_dev_mode`), and duplicate session cookies are rejected (`400` on `/api/verify`). |
+| **CSRF & HTTP hardening** | Double-submit `subtle` constant-time CSRF (`SameSite=Strict`), `script-src 'none'`, dynamic `form-action`, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `8192`-byte body limit, `15s` request timeout, and strict single-value `X-Forwarded-*` checks. |
+| **Brute-force protection** | Username-only split-map `LockoutTracker` spanning both password and TOTP failures: configured users sit in a non-evictable map isolated from the bounded (`10,000`-entry) unknown-username map; zero `X-Forwarded-For` trust. |
+| **Code & container** | `#![forbid(unsafe_code)]`, denied `unwrap`/`panic`/`string_slice` and lossy integer casts, `cargo-deny` policy checks (`advisories`, `bans`, `licenses`, `sources`), `Zeroizing` secrets, static musl binary on `distroless/static-debian13:nonroot` (UID `65532`). |
+
+---
+
+## Revocation Semantics
+
+- **Immediate in-memory revocation**: Signing out via `POST /logout`, completing or locking out an MFA challenge, or signing in again with an active session immediately records the token `jti` in the bounded (`100,000`-entry) in-memory `RevocationCache` until its TTL expires.
+- **Durable revocation across container restarts**: Because nothing is written to disk, durable revocation across restarts is performed by editing `config.toml` and restarting:
+  - Revoke all active sessions and MFA challenges globally: increment `[session].version`.
+  - Revoke one user's sessions: increment `[users.<name>].session_version`, or rotate their `password` / `totp_secret` (which invalidates their credential fingerprint `fp`).
 
 ---
 
 ## CLI Reference
 
-All setup, secret generation, validation, and container healthcheck tasks are built into the single binary:
+All setup, key generation, validation, and container healthcheck workflows live in the single binary:
 
 | Command | Purpose |
 | --- | --- |
@@ -78,9 +287,12 @@ All setup, secret generation, validation, and container healthcheck tasks are bu
 
 ---
 
-## Configuration Schema (`config.toml`)
+## Configuration Schema
 
-See [`config.example.toml`](config.example.toml) for a full annotated template. All unknown keys are rejected (`#[serde(deny_unknown_fields)]`).
+See [`config.example.toml`](config.example.toml) for a fully annotated template. Unknown TOML keys are rejected (`#[serde(deny_unknown_fields)]`).
+
+<details>
+<summary>Full <code>config.toml</code> schema reference</summary>
 
 - **`[server]`**
   - `address` (required): Bind `ip:port` (e.g. `"0.0.0.0:9091"`).
@@ -107,18 +319,26 @@ See [`config.example.toml`](config.example.toml) for a full annotated template. 
   - `password` (required): Argon2id `v=19` PHC hash wrapped in single quotes (`m=19456..=1048576` KiB, `t=1..=20`, `p=1..=16`, salt `>= 8` bytes, output `>= 16` bytes).
   - `totp_secret` (optional): Canonical RFC 4648 Base32 secret (`>= 16` decoded bytes).
 
+</details>
+
 ---
 
-## Revocation Semantics
+## Troubleshooting
 
-- **Immediate in-memory revocation**: Signing out via `POST /logout` (or completing/failing out a 2FA challenge, or signing in again with an active session) immediately records the cookie's `jti` in the bounded in-memory revocation cache until expiry.
-- **Durable revocation across container restarts**: Because `rs-auth` writes nothing to disk, durable revocation across restarts is performed by updating `config.toml` and restarting:
-  - Rotate all sessions globally: increment `[session].version`.
-  - Rotate one user's sessions: increment `[users.<name>].session_version`, or rotate their `password` / `totp_secret` (which automatically invalidates their stored credential fingerprint `fp`).
+| Symptom | Cause & Resolution |
+| --- | --- |
+| Container exits with `Permission denied` reading `/config/config.toml` | Host file is `0600` owned by a non-`65532` UID; run `chown 65532:65532 config.toml && chmod 600 config.toml`. |
+| `/api/verify` returns `403` for valid sessions on an allowed host | Peer IP does not match `[server].trusted_proxies` (pin Traefik's container IP on the dedicated network, e.g. `172.30.1.10/32`), or `X-Forwarded-Host` equals `portal_url`'s host. |
+| Redirect `?rd=` is dropped after login | `?rd=` targets an external host outside `session.domain`, uses `http://` without `insecure_dev_mode = true`, or points back to `portal_url`. |
+| User locked out with `429 Too Many Requests` | Wait for `[login].window` (`5m` default) to elapse, or restart the container to clear in-memory lockout counters. |
+| `check-config --strict` fails with permission or dev warnings | Verify `config.toml` is `0600` (`65532:65532`), `insecure_dev_mode` is unset/`false`, all users have groups, and every `[access]` group has a member. |
 
 ---
 
 ## Development & Verification
+
+<details>
+<summary>Local build, unit/integration tests, <code>cargo-deny</code>, image smoke checks, and live Traefik E2E</summary>
 
 ```bash
 # Format check, strict Clippy, and all unit + integration tests
@@ -129,7 +349,7 @@ cargo test --locked
 # Supply-chain policy check
 cargo deny check advisories bans licenses sources
 
-# Distroless image smoke check
+# Distroless multi-arch image smoke check
 docker build -t rs-auth:test .
 test "$(docker inspect rs-auth:test --format '{{.Config.User}}')" = "65532"
 docker run --rm rs-auth:test --version
@@ -139,9 +359,10 @@ docker compose -f e2e/docker-compose.yml up --build --abort-on-container-exit --
 docker compose -f e2e/docker-compose.yml down -v
 ```
 
+</details>
+
 ---
 
 ## License
 
 Licensed under the [MIT License](LICENSE).
-
